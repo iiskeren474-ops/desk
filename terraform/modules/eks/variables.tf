@@ -1,0 +1,9 @@
+variable "resource_prefix" { type = string }
+variable "vpc_id" { type = string }
+variable "private_subnet_ids" { type = list(string) }
+variable "security_group_id" { type = string }
+variable "alb_security_group_id" { type = string }
+variable "rds_security_group_id" { type = string }
+variable "cluster_version" { type = string }
+variable "node_instance_type" { type = string }
+variable "lab_role_arn" { type = string }

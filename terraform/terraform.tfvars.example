@@ -1,0 +1,7 @@
+aws_region             = "us-east-1"
+aws_account_id         = "123456789012"
+student_name           = "peserta"
+db_password            = "KaryaSecure2027!"
+session_secret_key     = "KaryaSessionSigningKey2027!"
+eks_cluster_version    = "1.37"
+eks_node_instance_type = "t3.medium"

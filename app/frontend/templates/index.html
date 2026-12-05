@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>KaryaDesk - Expense Claim &amp; Receipt Portal</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px auto; max-width: 920px; padding: 0 14px; color: #111; background: #fff; font-size: 14px; }
+    h1 { font-size: 20px; margin: 0 0 4px 0; }
+    h2 { font-size: 16px; margin: 22px 0 8px 0; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+    .sub { color: #555; font-size: 13px; margin-bottom: 16px; }
+    .box { border: 1px solid #ccc; padding: 12px; margin-bottom: 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+    input, select, button { font-size: 13px; padding: 6px 8px; border: 1px solid #aaa; background: #fff; color: #111; }
+    button { cursor: pointer; background: #f2f2f2; }
+    button:hover { background: #e5e5e5; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+    th { background: #f5f5f5; }
+    .muted { color: #666; font-size: 12px; }
+    .err { color: #a00; font-size: 13px; margin-top: 6px; }
+    .hidden { display: none; }
+    a { color: #06c; }
+  </style>
+</head>
+<body>
+  <h1>KaryaDesk Internal Expense Portal</h1>
+  <div class="sub">Employee Reimbursement, Receipt Archive, and Finance Approval Workspace</div>
+
+  <div class="box" id="login-box">
+    <strong>Staff Sign In</strong>
+    <div class="row" style="margin-top:8px;">
+      <input id="login-name" type="text" placeholder="Employee Name (e.g. Rina)" value="">
+      <select id="login-dept">
+        <option value="Engineering">Engineering</option>
+        <option value="Finance">Finance</option>
+        <option value="Operations">Operations</option>
+        <option value="Sales">Sales</option>
+      </select>
+      <select id="login-role">
+        <option value="employee">Employee</option>
+        <option value="approver">Finance Approver</option>
+      </select>
+      <button onclick="login()">Sign In</button>
+    </div>
+    <div id="login-msg" class="err"></div>
+  </div>
+
+  <div class="box hidden" id="user-box">
+    <div class="row" style="justify-content: space-between; margin-bottom:0;">
+      <span id="user-label"></span>
+      <button onclick="logout()">Sign Out</button>
+    </div>
+  </div>
+
+  <div id="app-body" class="hidden">
+    <h2>Submit New Expense Claim</h2>
+    <div class="box">
+      <div class="row">
+        <input id="c-title" type="text" placeholder="Expense Title (e.g. Flight Jakarta - Surabaya)" style="min-width:260px;">
+        <select id="c-cat">
+          <option value="Travel">Travel</option>
+          <option value="Cloud">Cloud</option>
+          <option value="Hardware">Hardware</option>
+          <option value="Supplies">Supplies</option>
+        </select>
+        <input id="c-amount" type="number" step="0.01" placeholder="Amount (IDR)" style="width:140px;">
+      </div>
+      <div class="row">
+        <label class="muted" for="c-file">Receipt File:</label>
+        <input id="c-file" type="file">
+        <button onclick="submitClaim()">Submit Claim</button>
+      </div>
+      <div id="claim-msg" class="err"></div>
+    </div>
+
+    <h2>Expense Claims Ledger</h2>
+    <div class="row">
+      <label for="f-status">Filter Status:</label>
+      <select id="f-status" onchange="loadClaims()">
+        <option value="ALL">All</option>
+        <option value="PENDING">PENDING</option>
+        <option value="APPROVED">APPROVED</option>
+        <option value="REJECTED">REJECTED</option>
+      </select>
+      <button onclick="loadClaims()">Refresh</button>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Title</th>
+          <th>Employee</th>
+          <th>Dept</th>
+          <th>Category</th>
+          <th>Amount</th>
+          <th>Receipt</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="claims-tbody">
+        <tr><td colspan="9" class="muted">Loading claims...</td></tr>
+      </tbody>
+    </table>
+
+    <div id="receipt-viewer" class="box hidden" style="margin-top:16px;">
+      <div class="row" style="justify-content:space-between;">
+        <strong id="receipt-title">Receipt Preview</strong>
+        <button onclick="document.getElementById('receipt-viewer').classList.add('hidden')">Close</button>
+      </div>
+      <pre id="receipt-content" style="background:#f8f8f8;padding:8px;overflow:auto;font-size:12px;"></pre>
+    </div>
+  </div>
+
+  <script>
+    const API = "{{ api_base_url }}";
+    const FIN = "{{ finance_base_url }}";
+    let sessionId = localStorage.getItem("karya_session_id") || "";
+    let currentUser = null;
+
+    function showErr(id, msg) {
+      document.getElementById(id).textContent = msg || "";
+    }
+
+    async function checkSession() {
+      if (!sessionId) {
+        renderAuthState(null);
+        return;
+      }
+      try {
+        const res = await fetch(API + "/api/auth/me", {
+          headers: { "X-Session-Id": sessionId }
+        });
+        if (!res.ok) {
+          localStorage.removeItem("karya_session_id");
+          sessionId = "";
+          renderAuthState(null);
+          return;
+        }
+        const data = await res.json();
+        renderAuthState(data.session);
+      } catch (e) {
+        renderAuthState(null);
+      }
+    }
+
+    function renderAuthState(user) {
+      currentUser = user;
+      const loginBox = document.getElementById("login-box");
+      const userBox = document.getElementById("user-box");
+      const appBody = document.getElementById("app-body");
+      if (user) {
+        loginBox.classList.add("hidden");
+        userBox.classList.remove("hidden");
+        appBody.classList.remove("hidden");
+        document.getElementById("user-label").textContent =
+          "Signed in as " + user.username + " (" + user.department + ", " + user.role + ") | Session: " + user.sessionId.slice(0, 8);
+        loadClaims();
+      } else {
+        loginBox.classList.remove("hidden");
+        userBox.classList.add("hidden");
+        appBody.classList.add("hidden");
+      }
+    }
+
+    async function login() {
+      showErr("login-msg", "");
+      const username = document.getElementById("login-name").value.trim();
+      const department = document.getElementById("login-dept").value;
+      const role = document.getElementById("login-role").value;
+      if (!username) {
+        showErr("login-msg", "Please enter your employee name.");
+        return;
+      }
+      const res = await fetch(API + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, department, role })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showErr("login-msg", data.error || "Sign in failed");
+        return;
+      }
+      sessionId = data.session.sessionId;
+      localStorage.setItem("karya_session_id", sessionId);
+      renderAuthState(data.session);
+    }
+
+    async function logout() {
+      if (sessionId) {
+        await fetch(API + "/api/auth/logout", {
+          method: "DELETE",
+          headers: { "X-Session-Id": sessionId }
+        });
+      }
+      localStorage.removeItem("karya_session_id");
+      sessionId = "";
+      renderAuthState(null);
+    }
+
+    async function submitClaim() {
+      showErr("claim-msg", "");
+      const title = document.getElementById("c-title").value.trim();
+      const category = document.getElementById("c-cat").value;
+      const amount = parseFloat(document.getElementById("c-amount").value);
+      const fileInput = document.getElementById("c-file");
+
+      if (!title || isNaN(amount) || amount <= 0) {
+        showErr("claim-msg", "Enter a valid expense title and positive amount.");
+        return;
+      }
+
+      let receiptKey = "";
+      if (fileInput.files.length > 0) {
+        const f = fileInput.files[0];
+        const text = await f.text();
+        const upRes = await fetch(API + "/api/receipts", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Session-Id": sessionId
+          },
+          body: JSON.stringify({ filename: f.name, content: text })
+        });
+        const upData = await upRes.json();
+        if (!upRes.ok) {
+          showErr("claim-msg", upData.error || "Receipt upload failed");
+          return;
+        }
+        receiptKey = upData.key;
+      }
+
+      const res = await fetch(FIN + "/finance/claims", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Session-Id": sessionId
+        },
+        body: JSON.stringify({
+          title,
+          category,
+          amount,
+          submitted_by: currentUser.username,
+          department: currentUser.department,
+          receipt_key: receiptKey
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showErr("claim-msg", data.error || "Could not submit claim");
+        return;
+      }
+      document.getElementById("c-title").value = "";
+      document.getElementById("c-amount").value = "";
+      document.getElementById("c-file").value = "";
+      loadClaims();
+    }
+
+    async function loadClaims() {
+      const status = document.getElementById("f-status").value;
+      const qs = status === "ALL" ? "" : "?status=" + encodeURIComponent(status);
+      const res = await fetch(FIN + "/finance/claims" + qs);
+      const tbody = document.getElementById("claims-tbody");
+      if (!res.ok) {
+        tbody.innerHTML = '<tr><td colspan="9" class="err">Failed to load claims from Finance service.</td></tr>';
+        return;
+      }
+      const data = await res.json();
+      const rows = data.claims || [];
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" class="muted">No expense claims found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(c => {
+        const receiptCell = c.receipt_key
+          ? `<a href="#" onclick="viewReceipt('${c.receipt_key}');return false;">View Receipt</a>`
+          : '<span class="muted">None</span>';
+        const actions = [
+          `<button onclick="setStatus(${c.id}, 'APPROVED')">Approve</button>`,
+          `<button onclick="setStatus(${c.id}, 'REJECTED')">Reject</button>`,
+          `<button onclick="deleteClaim(${c.id})">Delete</button>`
+        ].join(" ");
+        return `<tr>
+          <td>${c.id}</td>
+          <td>${escapeHtml(c.title)}</td>
+          <td>${escapeHtml(c.submitted_by)}</td>
+          <td>${escapeHtml(c.department)}</td>
+          <td>${escapeHtml(c.category)}</td>
+          <td>${Number(c.amount).toLocaleString()}</td>
+          <td>${receiptCell}</td>
+          <td><strong>${escapeHtml(c.status)}</strong></td>
+          <td>${actions}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function viewReceipt(key) {
+      const res = await fetch(API + "/api/receipts/view?key=" + encodeURIComponent(key), {
+        headers: { "X-Session-Id": sessionId }
+      });
+      const data = await res.json();
+      document.getElementById("receipt-title").textContent = "Receipt: " + key;
+      document.getElementById("receipt-content").textContent = res.ok ? data.content : (data.error || "Unable to read receipt");
+      document.getElementById("receipt-viewer").classList.remove("hidden");
+    }
+
+    async function setStatus(id, status) {
+      await fetch(FIN + "/finance/claims/" + id + "/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Session-Id": sessionId },
+        body: JSON.stringify({ status })
+      });
+      loadClaims();
+    }
+
+    async function deleteClaim(id) {
+      await fetch(FIN + "/finance/claims/" + id, {
+        method: "DELETE",
+        headers: { "X-Session-Id": sessionId }
+      });
+      loadClaims();
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    checkSession();
+  </script>
+</body>
+</html>
