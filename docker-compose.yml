@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: karyadb
+      POSTGRES_USER: karyaadmin
+      POSTGRES_PASSWORD: KaryaLocalPassword2027!
+    ports:
+      - "5432:5432"
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    environment:
+      LOCAL_MOCK: "1"
+      SECRET_NAME: "local-dev"
+      SESSION_SECRET_KEY: "LocalDevSigningKey"
+    ports:
+      - "8080:8080"
+
+  finance:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.finance
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: karyadb
+      DB_USER: karyaadmin
+      DB_PASSWORD: KaryaLocalPassword2027!
+    depends_on:
+      - postgres
+    ports:
+      - "5000:5000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    environment:
+      API_BASE_URL: http://localhost:8080
+      FINANCE_BASE_URL: http://localhost:5000
+    ports:
+      - "3000:3000"
